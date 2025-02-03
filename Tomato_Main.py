@@ -3,11 +3,12 @@ import os
 import torch
 import numpy as np
 import random
+import torch.nn as nn
 from sklearn.model_selection import train_test_split
 from torchvision.datasets import ImageFolder
 from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
 from torchvision import transforms
-from collections import Counter
+from Tomato_CNN import ConvNeuralNet # import cnn from other file
 
 # reproducibility
 def set_seed(seed):
@@ -61,16 +62,9 @@ val_dataset = Subset(dataset, val_idx)
 test_dataset = Subset(dataset, test_idx)
 
 # Create DataLoaders for each dataset with the sampler applied to the train set
-train_loader = DataLoader(train_dataset, batch_size=32, sampler=my_sampler)
-val_loader = DataLoader(val_dataset, batch_size=32, shuffle=False)
-test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False)
+train_loader = DataLoader(train_dataset, batch_size=32, sampler=my_sampler, num_workers=4)
+val_loader = DataLoader(val_dataset, batch_size=32, shuffle=False, num_workers=2)
+test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False, num_workers=2)
 
-
-
-
-
-
-
-
-
-
+# define model
+model = ConvNeuralNet(num_classes=9).to(device) # where i left off... fix this and continue the rest
