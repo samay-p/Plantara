@@ -3,130 +3,155 @@ import cv2
 import numpy as np
 import torch
 from segment_anything import sam_model_registry, SamAutomaticMaskGenerator
+from torch.cuda.amp import autocast
 
-# Setup device
-device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-# Checkpoint paths for base and larger models
-base_checkpoint = r"C:\Users\samay\Downloads\sam_vit_b_01ec64.pth"   # Base model checkpoint
-large_checkpoint = r"C:\Users\samay\Downloads\sam_vit_h_4b8939.pth"  # Larger model checkpoint
+base_checkpoint = r"C:\Users\samay\Downloads\sam_vit_b_01ec64.pth"
+large_checkpoint = r"C:\Users\samay\Downloads\sam_vit_h_4b8939.pth"
+
+input_folder = r"C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_dataset_tomato\Bacterial_Spot"
+output_folder = r"C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_mask_dataset_tomato\Bacterial_Spot"
+debug_folder = r"C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\debug_folder"  # Folder to save debug images
+
+# Precompute center square for filtering
+image_size = 256
+center_y, center_x = 128, 128
+center_square = 20  # Smaller center check for 256x256 images
+half_square = center_square // 2
+center_slice = (slice(center_y-half_square, center_y+half_square),
+                slice(center_x-half_square, center_x+half_square))
+
+# Precompute corner regions
+corner_size = int(0.02 * image_size)
+corners = [
+    (0, 0),  # Top-left
+    (0, image_size - corner_size),  # Top-right
+    (image_size - corner_size, 0),  # Bottom-left
+    (image_size - corner_size, image_size - corner_size)  # Bottom-right
+]
 
 def load_mask_generator(checkpoint_path):
-    if "vit_b" in checkpoint_path:
-        model_type = "vit_b"
-    else:
-        model_type = "vit_h"
-    sam = sam_model_registry[model_type](checkpoint=checkpoint_path).to(device=device)
-    return SamAutomaticMaskGenerator(sam)
+    model_type = "vit_b" if "vit_b" in checkpoint_path else "vit_h"
+    sam = sam_model_registry[model_type](checkpoint=checkpoint_path)
+    sam.to(device=device)
+    
+    # Optimized parameters for 256x256 images
+    return SamAutomaticMaskGenerator(
+        sam,
+        points_per_side=16,    
+        pred_iou_thresh=0.88, 
+        stability_score_thresh=0.90,
+        crop_n_layers=0,       
+        crop_n_points_downscale_factor=1,
+        min_mask_region_area=500  
+    )
 
-# Load the base model's mask generator globally
+# Load models once
 base_mask_generator = load_mask_generator(base_checkpoint)
+large_mask_generator = load_mask_generator(large_checkpoint)
 
-# Define input/output folders
-input_folder = r'C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_dataset_tomato\Bacterial_Spot'
-output_folder = r'C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_mask_dataset_tomato\Bacterial_Spot'
-
-def sharpen_image(image_bgr):
-    # Apply an unsharp mask sharpening filter to the image
-    blurred = cv2.GaussianBlur(image_bgr, (5, 5), 1.5)
-    sharpened = cv2.addWeighted(image_bgr, 1.5, blurred, -0.5, 0)
-    return sharpened
-
-def try_generate_valid_mask(image_rgb, image_bgr, mask_generator):
-    sam_result = mask_generator.generate(image_rgb)
-    masks = np.array([mask['segmentation'] for mask in sam_result])
-
+# Mask Processing
+def vectorized_mask_filter(masks):
+    # Filter masks based on area, center, and corner checks
     if len(masks) == 0:
         return None
 
-    image_size = image_bgr.shape[0] * image_bgr.shape[1]
-    min_area = 0.05 * image_size  # 5% of the image area
+    # Calculate areas
+    areas = np.sum(masks, axis=(1,2)) # sum over height and width
+    valid_idx = areas >= (0.02 * image_size**2)  # Min area threshold
+    
+    # Check center activation
+    center_checks = masks[:, center_slice[0], center_slice[1]].any(axis=(1,2)) # checks for partial center activation
+    valid_idx &= center_checks
 
-    center_y, center_x = image_bgr.shape[0] // 2, image_bgr.shape[1] // 2
-    square_size = 20
-    half_square = square_size // 2
+    # Check corner regions
+    corner_mask = np.zeros((image_size, image_size), dtype=bool)
+    for (y, x) in corners:
+        corner_mask[y:y+corner_size, x:x+corner_size] = True
+    
+    valid_idx &= ~(masks & corner_mask).any(axis=(1,2)) # bool array
 
-    # Precompute the color mask once (using HSV for green and yellow)
-    image_hsv = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV)
-    lower_green = np.array([35, 40, 40])
-    upper_green = np.array([85, 255, 255])
-    lower_yellow = np.array([20, 100, 100])
-    upper_yellow = np.array([35, 255, 255])
-    green_mask = cv2.inRange(image_hsv, lower_green, upper_green)
-    yellow_mask = cv2.inRange(image_hsv, lower_yellow, upper_yellow)
-    combined_color_mask = cv2.bitwise_or(green_mask, yellow_mask)
-
-    valid_masks = []
-    best_area = 0
-
-    for mask in masks:
-        area = np.sum(mask)
-        if area < min_area:
-            continue
-
-        # Check if the center 20x20 square is at least partially active
-        center_square = mask[center_y - half_square:center_y + half_square,
-                             center_x - half_square:center_x + half_square]
-        if np.any(center_square == 1):
-            valid_masks.append(mask)
-
-    # If there are multiple masks centered, combine them
+    valid_masks = masks[valid_idx]
+    
+    if len(valid_masks) == 0:
+        return None
+        
+    # Explicit mask combining logic
     if len(valid_masks) > 1:
         combined_mask = np.zeros_like(valid_masks[0])
         for mask in valid_masks:
             combined_mask = np.bitwise_or(combined_mask, mask)
         return combined_mask
+    return valid_masks[0]
 
-    # If only one valid mask found, return it
-    if valid_masks:
-        return valid_masks[0]
 
-    return None
-
+@torch.inference_mode() # disable gradient computation to save memory
 def process_image(filename):
     image_path = os.path.join(input_folder, filename)
     output_path = os.path.join(output_folder, filename)
+    debug_path = os.path.join(debug_folder, filename)
+    os.makedirs(debug_path, exist_ok=True)
     
-    # Read image
+    # Read image (BGR format)
     image_bgr = cv2.imread(image_path)
-    
-    # Apply sharpening to the image for future use
-    sharpened_image_bgr = sharpen_image(image_bgr)
-    
-    # First, try with the base model (no filters)
     image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-    valid_mask = try_generate_valid_mask(image_rgb, image_bgr, base_mask_generator)
     
-    # If no valid mask from the base model, fall back to the larger model (no filters)
-    if valid_mask is None:
-        print(f"No valid mask from base model for {filename}. Trying larger model with no filters.")
-        larger_mask_generator = load_mask_generator(large_checkpoint)
+    # Try base model first
+    with autocast(): # speeds up processes by using float16 instead of 32
+        base_result = base_mask_generator.generate(image_rgb)
+    
+    masks = np.array([m['segmentation'] for m in base_result])
+    
+    # Debug: Save all masks generated by the base model
+    for i, mask in enumerate(masks):
+        cv2.imwrite(os.path.join(debug_path, f"base_mask_{i}.png"), mask.astype(np.uint8) * 255)
+    
+    final_mask = vectorized_mask_filter(masks)
+    
+    # Debug: Save the merged mask
+    if final_mask is not None:
+        cv2.imwrite(os.path.join(debug_path, "merged_mask.png"), final_mask.astype(np.uint8) * 255)
+    
+    # Fallback to large model
+    if final_mask is None:
+        print(f"No valid mask from base model for {filename}. Trying larger model.")
+        with autocast():
+            large_result = large_mask_generator.generate(image_rgb)
+        masks = np.array([m['segmentation'] for m in large_result])
         
-        # Try with the original image for the larger model
-        valid_mask = try_generate_valid_mask(image_rgb, image_bgr, larger_mask_generator)
+        # Debug: Save all masks generated by the larger model
+        for i, mask in enumerate(masks):
+            cv2.imwrite(os.path.join(debug_path, f"large_mask_{i}.png"), mask.astype(np.uint8) * 255)
+        
+        final_mask = vectorized_mask_filter(masks)
+        
+        # Debug: Save the merged mask from the larger model
+        if final_mask is not None:
+            cv2.imwrite(os.path.join(debug_path, "merged_large_mask.png"), final_mask.astype(np.uint8) * 255)
     
-    # If no valid mask from larger model (no filters), try larger model with sharpening
-    if valid_mask is None:
-        print(f"No valid mask from larger model with no filters for {filename}. Trying with sharpened image.")
-        sharpened_image_rgb = cv2.cvtColor(sharpened_image_bgr, cv2.COLOR_BGR2RGB)
-        valid_mask = try_generate_valid_mask(sharpened_image_rgb, sharpened_image_bgr, larger_mask_generator)
+    # Final fallback: sharpened image
+    if final_mask is None:
+        print(f"No valid mask from larger model for {filename}. Using sharpened image.")
+        sharpened = cv2.addWeighted(image_bgr, 1.5, cv2.GaussianBlur(image_bgr, (3,3), 1.5), -0.5, 0) # sharpen image for clarity
+        cv2.imwrite(output_path, sharpened)
+        return
     
-    # If a valid mask is found, apply it, else save the sharpened image
-    if valid_mask is not None:
-        # Apply the valid mask to the image (set background to black)
-        masked_image = sharpened_image_bgr * valid_mask[:, :, None]
-        cv2.imwrite(output_path, masked_image)
-    else:
-        print(f"Skipping {filename} as no valid mask was found even with larger model.")
-        # If no mask, save the sharpened image
-        cv2.imwrite(output_path, sharpened_image_bgr)
+    # Apply mask and save
+    masked = cv2.bitwise_and(image_bgr, image_bgr, mask=final_mask.astype(np.uint8))
+    cv2.imwrite(output_path, masked)
 
-    torch.cuda.empty_cache()
-
-# List all image files ending with .jpg
-image_files = [f for f in os.listdir(input_folder) if f.lower().endswith('.jpg')]
+# Execution
+# Create output and debug folders if needed
+os.makedirs(output_folder, exist_ok=True)
+os.makedirs(debug_folder, exist_ok=True)
     
-for filename in image_files:
+# Process images
+for filename in os.listdir(input_folder):
     process_image(filename)
 
-print("Processing Complete.")
+# Clear GPU cache
+if torch.cuda.is_available():
+    torch.cuda.empty_cache()
+
+print("Processing complete.")
