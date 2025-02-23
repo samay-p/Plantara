@@ -8,19 +8,20 @@ def process_image(input_path, output_path):
     with open(input_path, "rb") as f:
         input_data = f.read()
 
-    # Remove the background using rembg (output is a PNG with transparency)
+    # Remove the background using rembg 
     output_data = remove(input_data)
 
-    # Open the resulting image and ensure it's in RGBA mode (has alpha channel)
+    # Open the resulting image and ensure it's in RGBA mode 
     img = Image.open(io.BytesIO(output_data)).convert("RGBA")
 
     # Create a new image with a black background (same size as the input image)
     black_bg = Image.new("RGBA", img.size, (0, 0, 0, 255))
 
-    # Composite the leaf image onto the black background using the alpha channel as mask
+    # Insert the leaf image onto the black background using the alpha channel as mask
     final_img = Image.alpha_composite(black_bg, img)
 
     # Save the final image as PNG to preserve transparency
+    # Later saved as jpg since that is input format
     final_img.save(output_path, "PNG")
     print(f"Processed {os.path.basename(input_path)}")
 
@@ -51,5 +52,3 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     process_folder(args.input_folder, args.output_folder)
-
-
