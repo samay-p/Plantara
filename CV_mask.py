@@ -11,11 +11,10 @@ def segment_leaf(image_path, output_path):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     
     # Define HSV ranges for leaf colors (green, brown, yellow)
-    # Adjust these ranges based on your specific images!
     lower_green = np.array([25, 40, 40])     # Lower bound for green hues
     upper_green = np.array([90, 255, 255])   # Upper bound for green hues
     lower_brown = np.array([10, 30, 20])     # Lower bound for brown/yellow
-    upper_brown = np.array([30, 255, 255])
+    upper_brown = np.array([30, 255, 255])  # Upper bound for brown/yellow
     
     # Create masks for leaf colors
     mask_green = cv2.inRange(hsv, lower_green, upper_green)
@@ -44,15 +43,15 @@ def segment_leaf(image_path, output_path):
     cv2.imwrite(output_path, result)
 
 # Batch process all images in a folder
-input_folder = r"C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_dataset_tomato\Healthy"      # Replace with your input folder
-output_folder = r"C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_mask_dataset_tomato\Healthy" # Replace with your output folder
+input_folder = r"input_path"      # Replace with your input folder
+output_folder = r"output_path" # Replace with your output folder
 
 os.makedirs(output_folder, exist_ok=True)
-image_paths = glob.glob(os.path.join(input_folder, "*.*"))  # Supports jpg, png, etc.
+image_paths = glob.glob(os.path.join(input_folder, "*.*"))
 
 for i, image_path in enumerate(image_paths):
     output_path = os.path.join(output_folder, os.path.basename(image_path))
     segment_leaf(image_path, output_path)
     print(f"Processed {i+1}/{len(image_paths)}: {image_path}")
 
-print("Segmentation complete!")
+print("Segmentation complete.")
