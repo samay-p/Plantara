@@ -31,8 +31,12 @@ train_transforms = transforms.Compose([
     transforms.Resize((256, 256)), 
     transforms.RandomHorizontalFlip(p=0.5),
     transforms.RandomVerticalFlip(p=0.2),
-    transforms.RandomAutocontrast(p=0.1),
-    transforms.RandomRotation(degrees=45),
+    transforms.RandomRotation(degrees=60),
+    transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.05),  # Simulates different lighting conditions
+    transforms.RandomAffine(degrees=0, translate=(0.1, 0.1), scale=(0.9, 1.1)),  # Small translations and scaling variations
+    transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 2.0)),  # Blurs the image slightly to simulate focus changes
+    transforms.RandomPerspective(distortion_scale=0.2, p=0.2),  # Mimics minor perspective shifts
+    transforms.RandomResizedCrop(256, scale=(0.8, 1.0)),
     transforms.ToTensor()  
 ])
 
@@ -42,14 +46,13 @@ test_val_transforms = transforms.Compose([
 ])
 
 # data path
-dataset_path = r'C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_dataset_tomato'
+dataset_path = r'C:\Users\samay\VSCODE_Projects\JSSF25\PlantStress_Tomato\final_mask_dataset_tomato'
 full_dataset = ImageFolder(root=dataset_path, transform=test_val_transforms)
 
 # Stratified split of dataset into train, val, and test
 # ratios: 75%, 12.5%, 12.5%
 train_idx, temp_idx = train_test_split(range(len(full_dataset)), test_size=0.25, stratify=[label for _, label in full_dataset.imgs]) # _ is to ignore first element(path) only need label
 val_idx, test_idx = train_test_split(temp_idx, test_size=0.5, stratify=[full_dataset.imgs[i][1] for i in temp_idx]) # Further split the temp set into validation and test 
-
 
 # Create subsets for train, validation, and test sets
 train_dataset = Subset(full_dataset, train_idx)
@@ -59,10 +62,13 @@ test_dataset = Subset(full_dataset, test_idx)
 # Apply transforms separately after the split
 train_dataset.transform = train_transforms   
 
-# intializing and setting sample weights
-label_counts = [3227, 2100, 2691, 3009, 2052, 1846, 2871, 2504, 3125]
+# Count occurrences of each class
+label_counts_dict = Counter(full_dataset.targets)
 
-# Compute class weights (higher for underrepresented classes)
+# Ensure class counts are in correct order (sorted by class index)
+label_counts = [label_counts_dict[i] for i in sorted(label_counts_dict.keys())]
+
+# Compute class weights (higher for underrepresented classes. inverse frequency)
 class_weights = []
 for count in label_counts:
     class_weights.append(1.0 / count)
@@ -71,6 +77,9 @@ for count in label_counts:
 sample_weights = []
 for label in full_dataset.targets:
     sample_weights.append(class_weights[label])
+
+# for use with criterion later
+class_weights = torch.tensor(class_weights).float().to(device)
 
 # Assign sample weights specifically to train_loader to avoid index out of range errors
 train_sample_weights = [sample_weights[i] for i in train_idx]
@@ -83,7 +92,7 @@ test_loader = DataLoader(test_dataset, batch_size=32, shuffle=False, drop_last=T
 
 # define model
 model = ConvNeuralNet(num_classes=9).to(device)
-criterion = nn.CrossEntropyLoss() # softmax fx is internalized... since expects raw logits from CNNN
+criterion = nn.CrossEntropyLoss(reduction='mean', weight=class_weights) # softmax fx is internalized... since expects raw logits from CNNN
 optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
 scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=3) # auto reduces lr if val loss stop decreasing
 
@@ -137,7 +146,7 @@ def val_one_epoch(model, val_loader, criterion):
     accuracy = correct / total
     avg_loss = total_loss / len(val_loader)
     print(f'Validation Accuracy: {accuracy}, Average Loss: {avg_loss}')
-    scheduler.step(val_loss)
+    scheduler.step(avg_loss)
     
 # define testing
 def testing(model, test_loader, criterion):
@@ -163,27 +172,11 @@ def testing(model, test_loader, criterion):
     avg_loss = total_loss / len(test_loader)
     print(f'Test Accuracy: {accuracy}, Average Loss: {avg_loss}')
         
-for epoch in range(5):
-    print(f"Epoch {epoch+1}/{5}")
+for epoch in range(10):
+    print(f"{epoch+1:>10} | ", end="")  
     train_one_epoch(model, train_loader, optimizer, criterion)
     val_one_epoch(model, val_loader, criterion)
 
+# Testing results
+print("\nFinal Test Results:")
 testing(model, test_loader, criterion)
-
-        
-        
-
-        
-        
-        
-        
-     
-    
-    
-
-
-
-
-
-
-
