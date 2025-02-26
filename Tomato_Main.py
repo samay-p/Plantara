@@ -22,6 +22,7 @@ def set_seed(seed):
     torch.cuda.manual_seed_all(seed) # pytorch all gpus
 
 set_seed(11)
+num_epochs = 10
 
 # checking for device
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -149,11 +150,14 @@ def val_one_epoch(model, val_loader, criterion):
     scheduler.step(avg_loss)
     
 # define testing
-def testing(model, test_loader, criterion):
+def testing(model, test_loader, criterion, num_classes=9):
     model.eval()
     total_loss = 0
     correct = 0
     total = 0
+    
+    class_correct = torch.zeros(num_classes).to(device)
+    class_total = torch.zeros(num_classes).to(device)
     
     with torch.no_grad():
         for images, labels in test_loader:
@@ -167,13 +171,24 @@ def testing(model, test_loader, criterion):
             predictions = torch.max(outputs, 1)[1]
             correct += (predictions == labels).sum().item()
             total += labels.size(0)
+            
+            for i in range(labels.size(0)):
+                label = labels[i]
+                class_total[label] += 1
+                if predictions[i] == label:
+                    class_correct[label] += 1
+
     
     accuracy = correct / total
     avg_loss = total_loss / len(test_loader)
     print(f'Test Accuracy: {accuracy}, Average Loss: {avg_loss}')
+    for i in range(num_classes):
+        if class_total[i] > 0:
+            acc = class_correct[i] / class_total[i]
+            print(f"Class {i}: {acc:.4f} ({int(class_correct[i])}/{int(class_total[i])})")
         
-for epoch in range(10):
-    print(f"{epoch+1:>10} | ", end="")  
+for epoch in range(num_epochs):
+    print(f"Epoch {epoch+1}: ")  
     train_one_epoch(model, train_loader, optimizer, criterion)
     val_one_epoch(model, val_loader, criterion)
 
