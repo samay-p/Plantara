@@ -139,6 +139,6 @@ def test_ensemble(custom_model, efficient_model, test_loader, criterion, weights
             print(f"Class {i}: {class_correct[i]/class_total[i]:.4f} ({int(class_correct[i])}/{int(class_total[i])})")
 
 # Run ensemble testing
-weights = [0.6, 0.4] # more reliant on custom model, with 60% influence and 40% for pretrained
+weights = [10, 9] # more reliant on custom model, with 60% influence and 40% for pretrained
 print("\nFinal Test Results:")
 test_ensemble(custom_model, efficient_model, test_loader, criterion, weights)
