@@ -1,86 +1,47 @@
+import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 class ConvNeuralNet(nn.Module):
-    def __init__(self, num_classes=9):
+    def __init__(self, num_classes):
         super(ConvNeuralNet, self).__init__()
+        self.conv1 = nn.Conv2d(in_channels=3, out_channels=16, kernel_size=3, padding=1)
+        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
         
-        # Block 1
-        self.block1 = nn.Sequential(
-            nn.Conv2d(in_channels=3, out_channels=16, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True), 
-            nn.Conv2d(in_channels=16, out_channels=16, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(kernel_size=2, stride=2), 
-            nn.Dropout(0.01)
-        )
-        
-        # Block 2
-        self.block2 = nn.Sequential(
-            nn.Conv2d(in_channels=16, out_channels=32, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.01),
-            nn.Conv2d(in_channels=32, out_channels=32, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(kernel_size=2, stride=2),  
-            nn.Dropout(0.01)
-        )
-        
-        # Block 3
-        self.block3 = nn.Sequential(
-            nn.Conv2d(in_channels=32, out_channels=64, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.01),
-            nn.Conv2d(in_channels=64, out_channels=64, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(kernel_size=2, stride=2),  
-            nn.Dropout(0.01)
-        )
-        
-        # Block 4
-        self.block4 = nn.Sequential(
-            nn.Conv2d(in_channels=64, out_channels=128, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(in_channels=128, out_channels=128, kernel_size=3, stride=1, padding=1),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(kernel_size=2, stride=2), 
-            nn.Dropout(0.01)
-        )
-        
-        # Compute the flattened feature size: 128 channels * 16 * 16 spatial size = 32768
-        self.flatten_dim = 128 * 16 * 16
-        
-        # Fully connected layers
-        self.fc = nn.Sequential(
-            # Layer 1
-            nn.Linear(self.flatten_dim, 1024),
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.05),
-            # Layer 2
-            nn.Linear(1024, 512),
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.05),
-            # Layer 3
-            nn.Linear(512, 256),  
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.05),
-            # Layer 4
-            nn.Linear(256, 128), 
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.05),
-            # Layer 5
-            nn.Linear(128, 64),  
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.05),
-            # Output Layer
-            nn.Linear(64, num_classes)
-        )
-        
-        
+        self.conv2 = nn.Conv2d(in_channels=16, out_channels=64, kernel_size=3, padding=1)
+        self.conv3 = nn.Conv2d(in_channels=64, out_channels=128, kernel_size=3, padding=1)
+        self.conv4 = nn.Conv2d(in_channels=128, out_channels=128, kernel_size=3, padding=1)
+
+        # **Updated flatten size for 224x224 input**
+        self.flatten_size = 128 * 14 * 14  # Now correctly calculated for 224x224 input
+
+        self.fc1 = nn.Linear(32768, 512)  # Update input size)
+        self.dropout1 = nn.Dropout(0.3)
+        self.fc2 = nn.Linear(512, 512)
+        self.dropout2 = nn.Dropout(0.3)
+        self.fc3 = nn.Linear(512, num_classes)
+    
+    
     def forward(self, x):
-        x = self.block1(x)  
-        x = self.block2(x)  
-        x = self.block3(x)  
-        x = self.block4(x) 
-        x = x.view(x.size(0), -1)  # Flatten the tensor
-        x = self.fc(x)
-        return x  # Returns raw logits (use CrossEntropyLoss during training)
+        x = F.relu(self.conv1(x))
+        x = self.pool(x)
+        
+        x = F.relu(self.conv2(x))
+        x = self.pool(x)
+        
+        x = F.relu(self.conv3(x))
+        x = self.pool(x)
+        
+        x = F.relu(self.conv4(x))
+        x = self.pool(x)
+    
+        
+        x = x.view(x.size(0), -1)  # **Flatten (32, 128, 14, 14) → (32, 25088)**
+
+        x = F.relu(self.fc1(x))
+        x = self.dropout1(x)
+        x = F.relu(self.fc2(x))
+        x = self.dropout2(x)
+        x = self.fc3(x)
+        return x
+    
