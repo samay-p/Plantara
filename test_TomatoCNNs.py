@@ -103,9 +103,11 @@ def test_ensemble(custom_model, efficient_model, test_loader, criterion, weights
     total_loss = 0.0
     correct = 0
     total = 0
-    # For per-class accuracy
+    
+    # For per-class metrics
     class_correct = torch.zeros(num_classes).to(device)
     class_total = torch.zeros(num_classes).to(device)
+    class_fp = torch.zeros(num_classes).to(device)  # Track false positives
     
     custom_model.eval()
     efficient_model.eval()
@@ -125,11 +127,15 @@ def test_ensemble(custom_model, efficient_model, test_loader, criterion, weights
             correct += (predicted == labels).sum().item()
             total += labels.size(0)
             
-            # Per-class statistics
+            # Update metrics for each class
             for i in range(labels.size(0)):
-                class_total[labels[i]] += 1
-                if predicted[i] == labels[i]:
-                    class_correct[labels[i]] += 1
+                label = labels[i]
+                pred = predicted[i]
+                class_total[label] += 1
+                if pred == label:
+                    class_correct[label] += 1
+                else:
+                    class_fp[pred] += 1  # Count false positives
     
     accuracy = correct / total
     avg_loss = total_loss / len(test_loader)
@@ -138,7 +144,40 @@ def test_ensemble(custom_model, efficient_model, test_loader, criterion, weights
         if class_total[i] > 0:
             print(f"Class {i}: {class_correct[i]/class_total[i]:.4f} ({int(class_correct[i])}/{int(class_total[i])})")
 
+    # Calculate macro-averaged metrics
+    macro_precision = 0.0
+    macro_recall = 0.0
+    macro_f1 = 0.0
+    
+    for c in range(num_classes):
+        tp = class_correct[c].item()
+        fp = class_fp[c].item()
+        total_real = class_total[c].item()
+        fn = total_real - tp if total_real else 0
+
+        # Calculate precision
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+        
+        # Calculate recall (same as class accuracy)
+        recall = tp / total_real if total_real > 0 else 0.0
+        
+        # Calculate F1 score
+        if (precision + recall) > 0:
+            f1 = 2 * (precision * recall) / (precision + recall)
+        else:
+            f1 = 0.0
+        
+        macro_precision += precision
+        macro_recall += recall
+        macro_f1 += f1
+
+    macro_precision /= num_classes
+    macro_recall /= num_classes
+    macro_f1 /= num_classes
+    
+    print(f"Macro Precision: {macro_precision:.4f}, Macro Recall: {macro_recall:.4f}, Macro F1: {macro_f1:.4f}")
+
 # Run ensemble testing
-weights = [10, 9] # more reliant on custom model, with 60% influence and 40% for pretrained
+weights = [10, 9] # more reliant on custom model
 print("\nFinal Test Results:")
 test_ensemble(custom_model, efficient_model, test_loader, criterion, weights)
