@@ -12,10 +12,9 @@ class ConvNeuralNet(nn.Module):
         self.conv3 = nn.Conv2d(in_channels=64, out_channels=128, kernel_size=3, padding=1)
         self.conv4 = nn.Conv2d(in_channels=128, out_channels=128, kernel_size=3, padding=1)
 
-        # **Updated flatten size for 224x224 input**
-        self.flatten_size = 128 * 14 * 14  # Now correctly calculated for 224x224 input
+        self.flatten_size = 128 * 14 * 14  
 
-        self.fc1 = nn.Linear(32768, 512)  # Update input size)
+        self.fc1 = nn.Linear(32768, 512) 
         self.dropout1 = nn.Dropout(0.3)
         self.fc2 = nn.Linear(512, 512)
         self.dropout2 = nn.Dropout(0.3)
@@ -36,7 +35,7 @@ class ConvNeuralNet(nn.Module):
         x = self.pool(x)
     
         
-        x = x.view(x.size(0), -1)  # **Flatten (32, 128, 14, 14) → (32, 25088)**
+        x = x.view(x.size(0), -1) 
 
         x = F.relu(self.fc1(x))
         x = self.dropout1(x)
